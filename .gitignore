@@ -1,0 +1,7 @@
+dist/
+*.obj
+*.exp
+*.lib
+*.pdb
+*.exe
+durables.txt

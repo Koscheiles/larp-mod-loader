@@ -1,0 +1,7 @@
+# Opt-in offline XStore durable Store IDs for LARP's xstore-durables compatibility plugin.
+# Copy this file to durables.txt (next to xstore-durables.dll in mods\, or in your LARP root folder).
+# Add one 12-character Xbox Store ID per line (# or ; starts a comment).
+# If durables.txt is missing or empty, xstore-durables.dll does nothing.
+#
+# Example:
+# 9XXXXXXXXXXX

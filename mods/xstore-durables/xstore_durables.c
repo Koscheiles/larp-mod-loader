@@ -1,0 +1,286 @@
+// Strictly opt-in XStore durable compatibility plugin for the LARP compatibility layer.
+//
+// In LARP's offline XStore HLE stub (crates/larp-hle/src/modules/xstore.rs),
+// license_for_durables_async() unconditionally returns an invalid handle because
+// the runtime operates offline with no Microsoft Store connection.
+//
+// This plugin does NOT hardcode any Store IDs and does nothing unless the user
+// explicitly configures Store IDs in durables.txt (or LARP_DURABLES).
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+typedef int32_t (__stdcall *fn_license_for_package_async)(void* self, void* ctx, const char* pkg, void* block);
+typedef int32_t (__stdcall *fn_license_for_durables_async)(void* self, void* ctx, const char* store_id, void* block);
+typedef int32_t (__stdcall *fn_game_license_async)(void* self, void* ctx, void* block);
+typedef int32_t (__stdcall *fn_game_license_result)(void* self, void* block, void* out);
+typedef int32_t (__stdcall *fn_package_identifier)(void* self, const char* store_id, size_t size, uint8_t* buf);
+
+typedef struct {
+    void*     queue;
+    void*     context;
+    void*     callback;
+    uintptr_t internal[4];
+} XAsyncBlock;
+
+static fn_license_for_package_async  g_orig_license_for_package  = NULL;
+static fn_license_for_durables_async g_orig_license_for_durables = NULL;
+static fn_game_license_async         g_orig_game_license_async   = NULL;
+static fn_game_license_result        g_orig_game_license_result  = NULL;
+static fn_package_identifier         g_orig_package_identifier   = NULL;
+
+static INIT_ONCE g_pkg_once = INIT_ONCE_STATIC_INIT;
+static char      g_pkg_id[256] = { 0 };
+static int       g_pkg_id_ok = 0;
+
+#define MAX_DURABLES 64
+#define MAX_ID_LEN   32
+
+static char g_durables[MAX_DURABLES][MAX_ID_LEN];
+static int  g_durable_count = 0;
+static int  g_allow_all_durables = 0;
+
+static char ascii_upper(char c) {
+    return (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c;
+}
+
+static int ascii_eq_ci(const char* a, const char* b) {
+    while (*a && *b) {
+        if (ascii_upper(*a) != ascii_upper(*b)) return 0;
+        ++a; ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static void add_durable_id(const char* s, size_t len) {
+    while (len > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n')) { ++s; --len; }
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) { --len; }
+    if (len == 0) return;
+    if (len == 1 && s[0] == '*') {
+        g_allow_all_durables = 1;
+        return;
+    }
+    if (len >= MAX_ID_LEN || g_durable_count >= MAX_DURABLES) return;
+    char buf[MAX_ID_LEN];
+    for (size_t i = 0; i < len; ++i) buf[i] = ascii_upper(s[i]);
+    buf[len] = '\0';
+    for (int i = 0; i < g_durable_count; ++i) {
+        if (ascii_eq_ci(g_durables[i], buf)) return;
+    }
+    memcpy(g_durables[g_durable_count], buf, len + 1);
+    g_durable_count++;
+}
+
+static void load_durables_from_file(const wchar_t* path) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    char buf[4096];
+    DWORD rd = 0;
+    if (ReadFile(f, buf, sizeof(buf) - 1, &rd, NULL) && rd > 0) {
+        buf[rd] = '\0';
+        const char* p = buf;
+        while (*p) {
+            const char* line = p;
+            while (*p && *p != '\n' && *p != '\r') ++p;
+            const char* end = p;
+            while (*p == '\n' || *p == '\r') ++p;
+            for (const char* c = line; c < end; ++c) {
+                if (*c == '#' || *c == ';') { end = c; break; }
+            }
+            add_durable_id(line, (size_t)(end - line));
+        }
+    }
+    CloseHandle(f);
+}
+
+static void load_durables_config(HMODULE self_mod) {
+    // Strictly opt-in: no hardcoded Store IDs.
+    // Checks:
+    //   1. <mod_dir>\durables.txt       (e.g. mods\durables.txt)
+    //   2. <mod_dir>\..\durables.txt    (e.g. <larp_root>\durables.txt)
+    //   3. LARP_DURABLES environment variable (comma-separated Store IDs or "*")
+    wchar_t mod_path[MAX_PATH];
+    DWORD len = GetModuleFileNameW(self_mod, mod_path, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        wchar_t* slash = wcsrchr(mod_path, L'\\');
+        if (slash) {
+            wchar_t cfg[MAX_PATH];
+            size_t dir_len = (size_t)(slash - mod_path + 1);
+            if (dir_len + 16 < MAX_PATH) {
+                memcpy(cfg, mod_path, dir_len * sizeof(wchar_t));
+                memcpy(cfg + dir_len, L"durables.txt", 13 * sizeof(wchar_t));
+                load_durables_from_file(cfg);
+            }
+            *slash = L'\0';
+            wchar_t* parent_slash = wcsrchr(mod_path, L'\\');
+            if (parent_slash) {
+                size_t p_len = (size_t)(parent_slash - mod_path + 1);
+                if (p_len + 16 < MAX_PATH) {
+                    memcpy(cfg, mod_path, p_len * sizeof(wchar_t));
+                    memcpy(cfg + p_len, L"durables.txt", 13 * sizeof(wchar_t));
+                    load_durables_from_file(cfg);
+                }
+            }
+        }
+    }
+
+    char env_buf[1024];
+    DWORD elen = GetEnvironmentVariableA("LARP_DURABLES", env_buf, sizeof(env_buf));
+    if (elen > 0 && elen < sizeof(env_buf)) {
+        const char* p = env_buf;
+        while (*p) {
+            const char* tok = p;
+            while (*p && *p != ',') ++p;
+            add_durable_id(tok, (size_t)(p - tok));
+            if (*p == ',') ++p;
+        }
+    }
+}
+
+static int is_configured_durable(const char* store_id) {
+    if (!store_id || !store_id[0]) return 0;
+    if (g_allow_all_durables) return 1;
+    for (int i = 0; i < g_durable_count; ++i) {
+        if (ascii_eq_ci(g_durables[i], store_id)) return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    void* self;
+    void* ctx;
+} ResolveArgs;
+
+static BOOL CALLBACK resolve_pkg_id_cb(PINIT_ONCE once, PVOID param, PVOID* ctx_out) {
+    (void)once; (void)ctx_out;
+    ResolveArgs* a = (ResolveArgs*)param;
+    if (!g_orig_game_license_async || !g_orig_game_license_result || !g_orig_package_identifier) {
+        return TRUE;
+    }
+
+    XAsyncBlock tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    if (g_orig_game_license_async(a->self, a->ctx, &tmp) < 0) {
+        return TRUE;
+    }
+
+    __declspec(align(8)) uint8_t lic[256];
+    memset(lic, 0, sizeof(lic));
+    if (g_orig_game_license_result(a->self, &tmp, lic) < 0) {
+        return TRUE;
+    }
+
+    // sku_store_id is "<title_store_id>/0010"
+    char title_store_id[20];
+    size_t i = 0;
+    for (; i < 18 && lic[i] != '\0' && lic[i] != '/'; ++i) {
+        title_store_id[i] = (char)lic[i];
+    }
+    title_store_id[i] = '\0';
+    if (i == 0) return TRUE;
+
+    memset(g_pkg_id, 0, sizeof(g_pkg_id));
+    if (g_orig_package_identifier(a->self, title_store_id, sizeof(g_pkg_id), (uint8_t*)g_pkg_id) >= 0 && g_pkg_id[0] != '\0') {
+        g_pkg_id_ok = 1;
+    }
+    return TRUE;
+}
+
+static int32_t __stdcall hook_license_for_durables_async(void* self, void* ctx, const char* store_id, void* block) {
+    if (is_configured_durable(store_id) && g_orig_license_for_package) {
+        ResolveArgs args = { self, ctx };
+        InitOnceExecuteOnce(&g_pkg_once, resolve_pkg_id_cb, &args, NULL);
+        if (g_pkg_id_ok) {
+            return g_orig_license_for_package(self, ctx, g_pkg_id, block);
+        }
+    }
+    return g_orig_license_for_durables(self, ctx, store_id, block);
+}
+
+static int ptr_in_range(uintptr_t p, uintptr_t start, uintptr_t end) {
+    return p >= start && p < end;
+}
+
+static void install_xstore_hook(HMODULE self_mod) {
+    load_durables_config(self_mod);
+    if (!g_allow_all_durables && g_durable_count == 0) {
+        // Strictly opt-in: leave LARP's vtable untouched if nothing is configured.
+        return;
+    }
+
+    HMODULE exe = GetModuleHandleW(NULL);
+    if (!exe) return;
+
+    const uint8_t* base = (const uint8_t*)exe;
+    const IMAGE_DOS_HEADER* dos = (const IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+
+    const IMAGE_NT_HEADERS64* nt = (const IMAGE_NT_HEADERS64*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return;
+
+    uintptr_t img_start = (uintptr_t)base;
+    uintptr_t img_end   = img_start + (uintptr_t)nt->OptionalHeader.SizeOfImage;
+
+    // xstore::PROVIDER (0dd112ac-7c24-448c-b92b-3960fb5bd30c)
+    // followed immediately by xstore::IID_2026 (b09d803c-2414-4a05-82c6-66dfdc9e9a44)
+    static const uint8_t kGuidPair[32] = {
+        0xac, 0x12, 0xd1, 0x0d, 0x24, 0x7c, 0x8c, 0x44, 0xb9, 0x2b, 0x39, 0x60, 0xfb, 0x5b, 0xd3, 0x0c,
+        0x3c, 0x80, 0x9d, 0xb0, 0x14, 0x24, 0x05, 0x4a, 0x82, 0xc6, 0x66, 0xdf, 0xdc, 0x9e, 0x9a, 0x44,
+    };
+
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD s = 0; s < nt->FileHeader.NumberOfSections; ++s) {
+        if (!(sec[s].Characteristics & IMAGE_SCN_MEM_READ)) continue;
+        if (sec[s].Characteristics & IMAGE_SCN_MEM_DISCARDABLE) continue;
+
+        const uint8_t* start = base + sec[s].VirtualAddress;
+        size_t size = sec[s].Misc.VirtualSize;
+        if (size < 40) continue;
+
+        for (size_t off = 0; off + 40 <= size; off += 4) {
+            if (memcmp(start + off, kGuidPair, 32) != 0) continue;
+
+            uintptr_t obj_addr = 0;
+            memcpy(&obj_addr, start + off + 32, sizeof(obj_addr));
+            if (!ptr_in_range(obj_addr, img_start, img_end - sizeof(uintptr_t))) continue;
+
+            uintptr_t vtable_addr = 0;
+            memcpy(&vtable_addr, (const void*)obj_addr, sizeof(vtable_addr));
+            if (!ptr_in_range(vtable_addr, img_start, img_end - 76 * sizeof(uintptr_t))) continue;
+
+            void** vtable = (void**)vtable_addr;
+            if (!ptr_in_range((uintptr_t)vtable[20], img_start, img_end) ||
+                !ptr_in_range((uintptr_t)vtable[28], img_start, img_end) ||
+                !ptr_in_range((uintptr_t)vtable[29], img_start, img_end) ||
+                !ptr_in_range((uintptr_t)vtable[65], img_start, img_end) ||
+                !ptr_in_range((uintptr_t)vtable[71], img_start, img_end)) {
+                continue;
+            }
+
+            g_orig_license_for_package  = (fn_license_for_package_async)vtable[20];
+            g_orig_game_license_async   = (fn_game_license_async)vtable[28];
+            g_orig_game_license_result  = (fn_game_license_result)vtable[29];
+            g_orig_package_identifier   = (fn_package_identifier)vtable[65];
+            g_orig_license_for_durables = (fn_license_for_durables_async)vtable[71];
+
+            DWORD old_prot = 0;
+            if (VirtualProtect(&vtable[71], sizeof(void*), PAGE_READWRITE, &old_prot)) {
+                vtable[71] = (void*)&hook_license_for_durables_async;
+                VirtualProtect(&vtable[71], sizeof(void*), old_prot, &old_prot);
+            }
+            return;
+        }
+    }
+}
+
+BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(hinst);
+        install_xstore_hook(hinst);
+    }
+    return TRUE;
+}
