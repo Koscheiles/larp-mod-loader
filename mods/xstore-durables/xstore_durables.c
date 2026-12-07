@@ -12,6 +12,46 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+
+static wchar_t g_log_path[MAX_PATH] = { 0 };
+
+static void init_log_path(HMODULE self_mod) {
+    wchar_t mod_path[MAX_PATH];
+    DWORD len = GetModuleFileNameW(self_mod, mod_path, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return;
+    wchar_t* slash = wcsrchr(mod_path, L'\\');
+    if (!slash) return;
+    size_t dir_len = (size_t)(slash - mod_path + 1);
+    if (dir_len + 24 >= MAX_PATH) return;
+    memcpy(g_log_path, mod_path, dir_len * sizeof(wchar_t));
+    memcpy(g_log_path + dir_len, L"xstore-durables.log", 20 * sizeof(wchar_t));
+    // Truncate on each launch
+    HANDLE f = CreateFileW(g_log_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+}
+
+static void log_line(const char* fmt, ...) {
+    if (!g_log_path[0]) return;
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if ((size_t)n > sizeof(buf) - 3) n = (int)(sizeof(buf) - 3);
+    buf[n++] = '\r';
+    buf[n++] = '\n';
+    HANDLE f = CreateFileW(g_log_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(f, buf, (DWORD)n, &written, NULL);
+        CloseHandle(f);
+    }
+}
 
 typedef int32_t (__stdcall *fn_license_for_package_async)(void* self, void* ctx, const char* pkg, void* block);
 typedef int32_t (__stdcall *fn_license_for_durables_async)(void* self, void* ctx, const char* store_id, void* block);
@@ -82,6 +122,10 @@ static void load_durables_from_file(const wchar_t* path) {
     if (ReadFile(f, buf, sizeof(buf) - 1, &rd, NULL) && rd > 0) {
         buf[rd] = '\0';
         const char* p = buf;
+        // Strip UTF-8 BOM if saved by Notepad/editors
+        if (rd >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) {
+            p += 3;
+        }
         while (*p) {
             const char* line = p;
             while (*p && *p != '\n' && *p != '\r') ++p;
@@ -90,7 +134,14 @@ static void load_durables_from_file(const wchar_t* path) {
             for (const char* c = line; c < end; ++c) {
                 if (*c == '#' || *c == ';') { end = c; break; }
             }
-            add_durable_id(line, (size_t)(end - line));
+            // Split on commas or whitespace so both one-per-line and comma-separated work
+            const char* cur = line;
+            while (cur < end) {
+                while (cur < end && (*cur == ' ' || *cur == '\t' || *cur == ',')) ++cur;
+                const char* tok = cur;
+                while (cur < end && *cur != ' ' && *cur != '\t' && *cur != ',') ++cur;
+                if (cur > tok) add_durable_id(tok, (size_t)(cur - tok));
+            }
         }
     }
     CloseHandle(f);
@@ -194,8 +245,16 @@ static int32_t __stdcall hook_license_for_durables_async(void* self, void* ctx, 
         ResolveArgs args = { self, ctx };
         InitOnceExecuteOnce(&g_pkg_once, resolve_pkg_id_cb, &args, NULL);
         if (g_pkg_id_ok) {
-            return g_orig_license_for_package(self, ctx, g_pkg_id, block);
+            int32_t hr = g_orig_license_for_package(self, ctx, g_pkg_id, block);
+            log_line("[xstore-durables] query store_id=%s -> MATCH -> pkg=%s -> VALID (hr=0x%08x)",
+                     store_id ? store_id : "(null)", g_pkg_id, (unsigned)hr);
+            return hr;
         }
+        log_line("[xstore-durables] query store_id=%s -> MATCH but pkg_id resolution failed, falling back",
+                 store_id ? store_id : "(null)");
+    } else {
+        log_line("[xstore-durables] query store_id=%s -> passthrough (not configured)",
+                 store_id ? store_id : "(null)");
     }
     return g_orig_license_for_durables(self, ctx, store_id, block);
 }
@@ -205,10 +264,16 @@ static int ptr_in_range(uintptr_t p, uintptr_t start, uintptr_t end) {
 }
 
 static void install_xstore_hook(HMODULE self_mod) {
+    init_log_path(self_mod);
     load_durables_config(self_mod);
     if (!g_allow_all_durables && g_durable_count == 0) {
         // Strictly opt-in: leave LARP's vtable untouched if nothing is configured.
+        log_line("[xstore-durables] no durables configured (durables.txt / LARP_DURABLES empty); staying inert");
         return;
+    }
+    log_line("[xstore-durables] loaded %d durable ID(s)%s", g_durable_count, g_allow_all_durables ? " (+ wildcard *)" : "");
+    for (int i = 0; i < g_durable_count; ++i) {
+        log_line("[xstore-durables]   id[%d] = %s", i, g_durables[i]);
     }
 
     HMODULE exe = GetModuleHandleW(NULL);
@@ -270,6 +335,10 @@ static void install_xstore_hook(HMODULE self_mod) {
             if (VirtualProtect(&vtable[71], sizeof(void*), PAGE_READWRITE, &old_prot)) {
                 vtable[71] = (void*)&hook_license_for_durables_async;
                 VirtualProtect(&vtable[71], sizeof(void*), old_prot, &old_prot);
+                log_line("[xstore-durables] hooked xstore::VTABLE[71] (%p -> %p)",
+                         (void*)g_orig_license_for_durables, (void*)&hook_license_for_durables_async);
+            } else {
+                log_line("[xstore-durables] VirtualProtect failed (err=%lu)", GetLastError());
             }
             return;
         }
