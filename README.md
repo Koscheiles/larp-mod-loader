@@ -37,6 +37,15 @@ A lightweight, version-agnostic **mod loader** and **opt-in `XStore` offline com
    ```
 4. **Launch LARP normally** (`series-x.cmd` / `series-s.cmd`). That's it!
 
+### TL;DR — How to check it's working
+While the game is running, open PowerShell and run:
+```powershell
+(Get-Process larp).Modules | Where-Object { $_.ModuleName -match 'xinput1_4|xstore-durables' } | Select-Object ModuleName, FileName
+```
+- Seeing `xinput1_4.dll` (from your LARP `bin\` folder) + `xstore-durables.dll` (from `mods\`) confirms the loader and plugin are active.
+- You can also verify via LARP's debug log (`RUST_LOG=larp_hle::modules::xstore=debug`): Store IDs **not** in `durables.txt` log `store: durable not owned`, while Store IDs **in** `durables.txt` are intercepted and redirected to `license_for_package_async`.
+- Finally, any configured offline durable entitlements will appear as present in-game.
+
 ### Updating LARP later
 Just drop the same `xinput1_4.dll` into the new LARP version's `bin\` folder and copy/link your `mods\` folder — no new patcher needed.
 
