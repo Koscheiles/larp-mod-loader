@@ -1,0 +1,14 @@
+# title-patch.dll — byte patches for the title image (the game), same format as
+# LARP's LARP_TITLE_PATCH. One entry per line, hex with 0x optional, and '#'
+# or ';' starts a comment. Nothing here is applied unless you add it:
+#
+#   rva:expected:new   write `new` at title+<rva> after checking `expected`
+#   pat:expected:new   write `new` where `expected` occurs (exactly once) in
+#                      the title's .text, so it survives a rebuild
+#
+# `expected` is always verified first; a build whose bytes differ is left
+# untouched (nothing is written). `new` must be 1..=len(expected) bytes.
+#
+# Examples below are placeholders — replace them with your own patches.
+# 0x123456:41 42 43 44:c3
+# pat:48 83 ec 28 b0 01 c3:b0 01 c3

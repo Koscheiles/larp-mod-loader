@@ -147,30 +147,88 @@ static void load_durables_from_file(const wchar_t* path) {
     CloseHandle(f);
 }
 
+
+/* Reads `mods.conf`'s `[durables]` section; returns 1 if the file was read. */
+static int load_mods_conf_file(const wchar_t* path) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    char buf[8192];
+    DWORD rd = 0;
+    if (!(ReadFile(f, buf, sizeof(buf) - 1, &rd, NULL) && rd > 0)) { CloseHandle(f); return 1; }
+    buf[rd] = '\0';
+    const char* p = buf;
+    if (rd >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) p += 3;
+    int in_durables = 0;
+    while (*p) {
+        const char* line = p;
+        while (*p && *p != '\n' && *p != '\r') ++p;
+        const char* end = p;
+        while (*p == '\n' || *p == '\r') ++p;
+        for (const char* c = line; c < end; ++c) { if (*c == '#' || *c == ';') { end = c; break; } }
+        while (line < end && (line[0] == ' ' || line[0] == '\t')) ++line;
+        while (end > line && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == ',')) --end;
+        if (line == end) continue;
+        if (line[0] == '[') {
+            in_durables = ((size_t)(end - line) >= 10 && memcmp(line, "[durables]", 10) == 0) ? 1 : 0;
+            continue;
+        }
+        if (!in_durables) continue;
+        const char* cur = line;
+        while (cur < end) {
+            while (cur < end && (*cur == ' ' || *cur == '\t' || *cur == ',')) ++cur;
+            const char* tok = cur;
+            while (cur < end && *cur != ' ' && *cur != '\t' && *cur != ',') ++cur;
+            if (cur > tok) add_durable_id(tok, (size_t)(cur - tok));
+        }
+    }
+    CloseHandle(f);
+    return 1;
+}
+
 static void load_durables_config(HMODULE self_mod) {
-    // Strictly opt-in: no hardcoded Store IDs.
-    // Checks:
-    //   1. <mod_dir>\durables.txt       (e.g. mods\durables.txt)
-    //   2. <mod_dir>\..\durables.txt    (e.g. <larp_root>\durables.txt)
-    //   3. LARP_DURABLES environment variable (comma-separated Store IDs or "*")
+    // Strictly opt-in: no hardcoded values.
+    //   1. <mod_dir>/mods.conf        shared sections (preferred)
+    //   2. <mod_dir>/../mods.conf    LARP root
+    //   3. <mod_dir>/durables.txt   legacy file (only when mods.conf is absent)
     wchar_t mod_path[MAX_PATH];
     DWORD len = GetModuleFileNameW(self_mod, mod_path, MAX_PATH);
+    int shared = 0;
     if (len > 0 && len < MAX_PATH) {
         wchar_t* slash = wcsrchr(mod_path, L'\\');
         if (slash) {
             wchar_t cfg[MAX_PATH];
             size_t dir_len = (size_t)(slash - mod_path + 1);
-            if (dir_len + 16 < MAX_PATH) {
+
+            if (dir_len + 10 < MAX_PATH) {
                 memcpy(cfg, mod_path, dir_len * sizeof(wchar_t));
-                memcpy(cfg + dir_len, L"durables.txt", 13 * sizeof(wchar_t));
-                load_durables_from_file(cfg);
+                memcpy(cfg + dir_len, L"mods.conf", 10 * sizeof(wchar_t));
+                shared = load_mods_conf_file(cfg);
             }
-            *slash = L'\0';
-            wchar_t* parent_slash = wcsrchr(mod_path, L'\\');
-            if (parent_slash) {
-                size_t p_len = (size_t)(parent_slash - mod_path + 1);
-                if (p_len + 16 < MAX_PATH) {
-                    memcpy(cfg, mod_path, p_len * sizeof(wchar_t));
+            if (!shared) {
+                wchar_t parent[MAX_PATH];
+                memcpy(parent, mod_path, dir_len * sizeof(wchar_t));
+                parent[dir_len - 1] = L'\0';
+                wchar_t* ps = wcsrchr(parent, L'\\');
+                if (ps) {
+                    size_t p_len = (size_t)(ps - parent + 1);
+                    memcpy(cfg, parent, p_len * sizeof(wchar_t));
+                    memcpy(cfg + p_len, L"mods.conf", 10 * sizeof(wchar_t));
+                    shared = load_mods_conf_file(cfg);
+                }
+            }
+            if (!shared) {
+                if (dir_len + 13 < MAX_PATH) {
+                    memcpy(cfg, mod_path, dir_len * sizeof(wchar_t));
+                    memcpy(cfg + dir_len, L"durables.txt", 13 * sizeof(wchar_t));
+                    load_durables_from_file(cfg);
+                }
+                wchar_t parent[MAX_PATH];
+                memcpy(parent, mod_path, dir_len * sizeof(wchar_t));
+                parent[dir_len - 1] = L'\0';
+                wchar_t* ps = wcsrchr(parent, L'\\');
+                if (ps) {
+                    size_t p_len = (size_t)(ps - parent + 1);
+                    memcpy(cfg, parent, p_len * sizeof(wchar_t));
                     memcpy(cfg + p_len, L"durables.txt", 13 * sizeof(wchar_t));
                     load_durables_from_file(cfg);
                 }
