@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
     Builds and packages a self-contained release ZIP of larp-mod-loader + Quick Installer
-    + XStore Durables + Title-Image Patcher + GTA 6 Loading Freecam Benchmark.
+    + XStore Durables + Title-Image Patcher + Loading Freecam Benchmark.
 
 .DESCRIPTION
     Creates dist\larp-mod-loader-v<Version>-win64.zip containing:
@@ -10,7 +10,7 @@
       - xinput1_4.dll                         (generic LARP mod loader with opt-in auto-load & isolation)
       - mods\xstore-durables.dll              (opt-in XStore durables compatibility plugin)
       - mods\title-patch.dll                  (opt-in title-image byte patcher)
-      - mods\freecam-benchmark.dll            (opt-in GTA 6 loading freecam benchmark)
+      - mods\freecam-benchmark.dll            (opt-in loading freecam benchmark)
       - mods\mods.example.conf                (example shared config: [durables] + [patches])
       - mods\durables.example.txt             (legacy durables example config)
       - mods\title-patches.example.txt        (legacy title-patches example config)

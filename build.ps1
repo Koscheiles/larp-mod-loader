@@ -2,7 +2,7 @@
 .SYNOPSIS
     Builds xinput1_4.dll (generic LARP mod loader), mods\xstore-durables.dll (opt-in XStore
     durable compatibility plugin), mods\title-patch.dll (opt-in title-image byte patcher),
-    and mods\freecam-benchmark.dll (opt-in GTA 6 loading freecam benchmark plugin) into dist\.
+    and mods\freecam-benchmark.dll (opt-in loading freecam benchmark plugin) into dist\.
 
 .DESCRIPTION
     Uses clang-cl.exe (required for x64 inline asm thunks in loader\loader.c) + lld-link.exe
@@ -74,8 +74,8 @@ try {
     & $linkPath /nologo /Brepro /DLL "/OUT:$tpDll" $tpObj kernel32.lib libcmt.lib libvcruntime.lib libucrt.lib
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    # 4. Build opt-in GTA VI loading freecam benchmark plugin (mods\freecam-benchmark.dll)
-    #    Zero static dxgi/d3d12 imports (resolved dynamically only when GTA6_BENCH_ENABLE=1).
+    # 4. Build opt-in loading freecam benchmark plugin (mods\freecam-benchmark.dll)
+    #    Zero static dxgi/d3d12 imports (resolved dynamically only when enabled).
     $benchDir = Join-Path $root 'mods\freecam-benchmark'
     $benchObj = Join-Path $modsOut 'freecam_benchmark.obj'
     $benchDll = Join-Path $modsOut 'freecam-benchmark.dll'

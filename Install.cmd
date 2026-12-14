@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title LARP Mod Loader + GTA 6 Benchmark - Quick Installer
+title LARP Mod Loader - Quick Installer
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (

@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title GTA 6 Loading Freecam Benchmark (larp-mod-loader)
+title LARP Loading Freecam Benchmark (larp-mod-loader)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run-benchmark.ps1" %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (

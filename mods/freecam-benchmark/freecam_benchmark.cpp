@@ -1,12 +1,12 @@
-// GTA VI (Xbox Series 1.0.2.1 via LARP) Automated Loading Freecam Benchmark DLL
+// Automated Loading Freecam Benchmark DLL (for LARP)
 //
-// Strictly opt-in: stays 100% inert unless GTA6_BENCH_ENABLE=1 is set in the environment.
+// Strictly opt-in: stays 100% inert unless enabled via run-benchmark.ps1.
 // Zero static dxgi.dll / d3d12.dll imports (resolved dynamically only when enabled).
 // Loaded automatically by larp-mod-loader (xinput1_4.dll -> mods\freecam-benchmark.dll).
 //
 // Hooks:
-//   1. game_scarlett_master.exe script_tick (RVA 0x03DE2550) to drive the benchmark camera
-//      and world streaming on the game's script thread under the GC mutator lock.
+//   1. Title script_tick to drive the benchmark camera
+//      and world streaming on the title's script thread under the GC mutator lock.
 //   2. DX12 IDXGISwapChain3::Present (slot 8) and Present1 (slot 22) to capture exact
 //      wall-clock presented frametimes (QueryPerformanceCounter) with zero GPU overhead.
 
@@ -41,7 +41,7 @@ namespace {
 
 using namespace gta6::benchmark::freecam;
 
-// Additional verified 1.0.2.1 RVAs (from game_scarlett_master.exe)
+// Additional verified RVAs
 namespace rva_ext {
     constexpr uint32_t kGetScriptHandler          = 0x00A54D90u;
     constexpr uint32_t kGetCurScriptId            = 0x04F61E80u; // void(u32* out_id)
@@ -53,7 +53,7 @@ namespace rva_ext {
     constexpr uint32_t SET_POLICE_IGNORE_PLAYER   = 0x03E90FF0u;
     constexpr uint32_t CLEAR_PLAYER_WANTED_LEVEL  = 0x03E83400u;
 
-    // UI / pause & camInterface director globals (verified on GTA VI 1.0.2.1)
+    // UI / pause & camInterface director globals
     constexpr uint32_t kUiFrontendActive          = 0x09848C01u; // u8
     constexpr uint32_t kUserPause                 = 0x0ABBE2E0u; // u8
     constexpr uint32_t kMenuPause                 = 0x0ABBE2E1u; // u8
@@ -642,7 +642,7 @@ private:
     int32_t  argc_     = 0;
 };
 
-// Typed native wrappers (all ABIs verified on GTA VI 1.0.2.1)
+// Typed native wrappers
 Handle n_player_ped_id() { NativeCall c; return c.invoke(rva_ext::PLAYER_PED_ID) ? c.ret_handle() : Handle{}; }
 Vec3 n_get_entity_coords(Handle h) {
     if (!h.valid()) return {};
@@ -1880,7 +1880,7 @@ uintptr_t find_gta6_module_base() {
 }
 
 DWORD WINAPI watcher_thread_proc(LPVOID) {
-    log_write("[bench] Watcher started — waiting for GTA VI 1.0.2.1 (SizeOfImage=%u)...", rva::kExpectedImageSize);
+    log_write("[bench] Watcher started — waiting for target image (SizeOfImage=%u)...", rva::kExpectedImageSize);
     while (!g_stop_threads.load(std::memory_order_acquire)) {
         uintptr_t base = find_gta6_module_base();
         if (base != 0) {
@@ -1889,7 +1889,7 @@ DWORD WINAPI watcher_thread_proc(LPVOID) {
             bool ok = g_script_tick_hook.install(target, reinterpret_cast<void*>(&detour_script_tick),
                                                  sizeof(kScriptTickPrologue),
                                                  kScriptTickPrologue, sizeof(kScriptTickPrologue));
-            log_write("[bench] GTA VI 1.0.2.1 found at 0x%016llX; script_tick hook=%s (chained=%d)",
+            log_write("[bench] Target image found at 0x%016llX; script_tick hook=%s (chained=%d)",
                       static_cast<unsigned long long>(base), ok ? "OK" : "FAILED",
                       g_script_tick_hook.chained ? 1 : 0);
             return 0;
@@ -1917,7 +1917,7 @@ DWORD WINAPI bootstrap_thread(LPVOID) {
     g_instance_mutex = mtx;
 
     log_write("======================================================================");
-    log_write("[bench] GTA VI Loading Freecam Benchmark v1.4 starting");
+    log_write("[bench] Loading Freecam Benchmark v1.4 starting");
     log_write("[bench] mode=%s shots=%zu dur=%.2fs settle=%.2fs hour=%d tc=%d auto_exit=%d",
               g_cfg.mode.c_str(), g_cfg.playlist.size(), g_cfg.duration_override,
               g_cfg.settle_sec, g_cfg.lock_hour, g_cfg.use_timecycle ? 1 : 0, g_cfg.auto_exit ? 1 : 0);

@@ -1,14 +1,14 @@
 ﻿<#
 .SYNOPSIS
-    Turnkey GTA 6 Post-Slideshow Loading Freecam Benchmark Runner for LARP (built into larp-mod-loader).
+    Turnkey Post-Slideshow Loading Freecam Benchmark Runner for LARP (built into larp-mod-loader).
 
 .DESCRIPTION
-    Give it your GTA 6 game path and LARP folder and it automatically:
+    Give it your title Game path and LARP folder and it automatically:
       1. Builds (if needed) and safely stages the opt-in freecam-benchmark.dll plugin without leaving
          any leftover files in your LARP folder.
-      2. Launches GTA 6 through LARP with deterministic benchmark settings (isolating gameplay/overlay
+      2. Launches the title through LARP with deterministic benchmark settings (isolating gameplay/overlay
          mods via LARP_MODS_ONLY so frametimes are clean).
-      3. Once you load into Leonida, cycles through the game's extracted 8-second post-slideshow
+      3. Once loaded into the 3D world, cycles through the 8-second post-slideshow
          loading freecam flyovers (16-shot full-map tour by default, or all 621 shots, a specific
          region, custom indices, or interactive PageUp/PageDown/Home preview mode) while recording exact DX12
          Present/Present1 frametimes.
@@ -16,13 +16,13 @@
          results folder and prints a formatted FPS / 1% low / 0.1% low / p99 ms summary table.
 
 .EXAMPLE
-    .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511"
+    .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp"
 .EXAMPLE
-    .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Region "Vice City" -Hour 12 -Label "v1.3.1-vc"
+    .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp" -Region "<region>" -Hour 12 -Label "noon"
 .EXAMPLE
-    .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Mode all -Duration 4
+    .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp" -Mode all -Duration 4
 .EXAMPLE
-    .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Mode interactive
+    .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp" -Mode interactive
 .EXAMPLE
     .\run-benchmark.ps1 -Compare ".\benchmark-results\runA,.\benchmark-results\runB"
 #>
@@ -41,7 +41,7 @@ param(
     [double]$PreloadTimeout = 8.0,
     [double]$StartDelay = 2.5,
     [int]$Hour = -1,             # -1 = keep save clock; 0..23 locks time-of-day per shot
-    [switch]$Timecycle,          # Enable GTA 6's RespawnEstablisher post-FX modifier
+    [switch]$Timecycle,          # Enable RespawnEstablisher post-FX modifier
 
     [ValidateSet('off', 'default', '2x', '3x', '4x')]
     [string]$FrameGen = 'off',
@@ -91,14 +91,14 @@ if (-not $PSBoundParameters.ContainsKey('Mode')) {
     elseif ($Region) { $Mode = 'region' }
 }
 if ($Mode -eq 'region' -and -not $Region.Trim()) {
-    throw "Mode 'region' requires -Region '<name>' (run -ListShots to see all 11 Leonida regions)."
+    throw "Mode 'region' requires -Region '<name>' (run -ListShots to see all 11 regions)."
 }
 if ($Mode -eq 'indices' -and -not $Shots.Trim()) {
     throw "Mode 'indices' requires -Shots '0,462,416' or range '460-470'."
 }
 
 # ---------------------------------------------------------------------------
-# Helper: List curated tour & Leonida regions
+# Helper: List curated tour & regions
 # ---------------------------------------------------------------------------
 function Show-ShotCatalog {
     $jsonCandidates = @(
@@ -109,7 +109,7 @@ function Show-ShotCatalog {
     if ($jsonPath) {
         $data = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
         Write-Host ''
-        Write-Host "GTA 6 Loading Freecam Catalog ($($data.metadata.loading_freecam_count) total 8.0s shots)" -ForegroundColor Cyan
+        Write-Host "Loading Freecam Catalog ($($data.metadata.loading_freecam_count) total 8.0s shots)" -ForegroundColor Cyan
         Write-Host ('-' * 80) -ForegroundColor DarkCyan
         Write-Host 'Regions (use with -Region "<substring>"):' -ForegroundColor Yellow
         $data.region_counts.PSObject.Properties | ForEach-Object {
@@ -290,7 +290,7 @@ function Resolve-LarpLocation([string]$inputPath) {
 }
 
 # ---------------------------------------------------------------------------
-# 2. Resolve GTA 6 game executable
+# 2. Resolve title executable
 # ---------------------------------------------------------------------------
 function Resolve-GameExecutable([string]$inputPath, [string]$larpRoot) {
     if (-not $inputPath) {
@@ -307,8 +307,7 @@ function Resolve-GameExecutable([string]$inputPath, [string]$larpRoot) {
     }
     if (-not $inputPath) {
         $fallbacks = @(
-            (Join-Path $LoaderRoot '..\..\Game'),
-            'C:\Files\Games\GTA 6\Game'
+            (Join-Path $LoaderRoot '..\..\Game')
         )
         foreach ($fb in $fallbacks) {
             if (Test-Path -LiteralPath (Join-Path $fb 'game_scarlett_master.exe')) {
@@ -318,7 +317,7 @@ function Resolve-GameExecutable([string]$inputPath, [string]$larpRoot) {
         }
     }
     if (-not $inputPath) {
-        $inputPath = (Read-Host 'Enter path to GTA 6 Game folder (containing game_scarlett_master.exe)').Trim().Trim('"')
+        $inputPath = (Read-Host 'Enter path to title Game folder').Trim().Trim('"')
     }
     if (-not $inputPath -or -not (Test-Path -LiteralPath $inputPath)) {
         throw "Game path not found: '$inputPath'"
@@ -461,7 +460,7 @@ $stagingMode = if (-not $targetHasXinput) {
 
 Write-Host ''
 Write-Host ('=' * 86) -ForegroundColor Cyan
-Write-Host '  GTA 6 Loading Freecam Benchmark (via larp-mod-loader)' -ForegroundColor White
+Write-Host '  LARP Loading Freecam Benchmark (via larp-mod-loader)' -ForegroundColor White
 Write-Host ('=' * 86) -ForegroundColor Cyan
 Write-Host "  Game:      $gameExe" -ForegroundColor Gray
 Write-Host "  LARP:      $($larp.Exe)" -ForegroundColor Gray
@@ -681,9 +680,9 @@ try {
 
     Write-Host ''
     if ($autoLoadEnabled -and $useModernDirect) {
-        Write-Host '[bench] Launching GTA 6 via LARP (auto-load ON: will pulse A past title/menu into 3D world automatically).' -ForegroundColor Green
+        Write-Host '[bench] Launching title via LARP (auto-load ON: will pulse A past title/menu into 3D world automatically).' -ForegroundColor Green
     } else {
-        Write-Host '[bench] Launching GTA 6 via LARP. Load your save — the benchmark starts automatically once in Leonida.' -ForegroundColor Green
+        Write-Host '[bench] Launching title via LARP. Load your save — the benchmark starts automatically once in the 3D world.' -ForegroundColor Green
     }
     Set-Location -LiteralPath $larp.RootDir
     $proc = Start-Process -FilePath $larp.Exe -ArgumentList $argsList -NoNewWindow -PassThru `
@@ -814,7 +813,7 @@ Write-Host "[bench] LARP exited with code $exitCode." -ForegroundColor Cyan
 
 $summaryPath = Join-Path $runDir 'summary.json'
 if (-not (Test-Path -LiteralPath $summaryPath)) {
-    Write-Host "[bench] No summary.json written (game may have exited before entering Leonida)." -ForegroundColor DarkYellow
+    Write-Host "[bench] No summary.json written (title may have exited before entering the 3D world)." -ForegroundColor DarkYellow
     Write-Host "  Check logs: $runDir\bench.log  and  $larpLog" -ForegroundColor Gray
     exit $exitCode
 }

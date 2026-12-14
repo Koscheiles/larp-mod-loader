@@ -12,7 +12,7 @@ A lightweight, version-agnostic **mod loader** and **opt-in `XStore` offline com
   1. **`xinput1_4.dll`** sits next to `larp.exe` and adds a **`mods\` folder** to LARP (just like ASI Loader / `dinput8.dll` in other PC games).
   2. **`mods\xstore-durables.dll`** is an **opt-in compatibility plugin** that tells LARP's offline `XStore` stub to treat whatever Store IDs you configure in `mods.conf` (or legacy `durables.txt`) as present.
   3. **`mods\title-patch.dll`** is an **opt-in title-image byte patcher** for `[patches]` in `mods.conf` (or legacy `title-patches.txt`), applying verified `rva:expected:new` / `pat:expected:new` patches to the mapped title image without editing LARP or game files on disk.
-  4. **`mods\freecam-benchmark.dll`** is an **optional extra** (100% inert unless `GTA6_BENCH_ENABLE=1`) for hands-free GTA 6 loading-freecam performance benchmarking.
+  4. **`mods\freecam-benchmark.dll`** is an **optional extra** (100% inert unless launched via `Run-Benchmark.cmd` / `run-benchmark.ps1`) for hands-free loading-freecam performance benchmarking.
   5. **Your `larp.exe` stays 100% untouched** and it keeps working across LARP updates automatically.
 - **Is it safe / does it touch Windows?** It **never** modifies `C:\Windows\System32\xinput1_4.dll` or any other game. Delete the files and everything is back to 100% stock. By default (with no `mods.conf` / legacy config), all plugins do **nothing at all**.
 
@@ -26,14 +26,14 @@ A lightweight, version-agnostic **mod loader** and **opt-in `XStore` offline com
 2. **Double-click `Install.cmd`** (or run `.\install.ps1` in PowerShell):
    - Auto-detects your LARP folder (or lets you browse/paste it).
    - Pick a preset:
-     1. **Full Quick Install (Recommended)** — Mod Loader + XStore Durables + Title Patcher + GTA 6 Freecam Benchmark
-     2. **Benchmark Only** — Mod Loader + GTA 6 Freecam Benchmark
+     1. **Full Quick Install (Recommended)** — Mod Loader + XStore Durables + Title Patcher + Freecam Benchmark
+     2. **Benchmark Only** — Mod Loader + Freecam Benchmark
      3. **Mod Loader + Core Plugins** — Mod Loader + XStore Durables + Title Patcher (no benchmark files)
      4. **Uninstall** — Cleanly removes installed files (preserves `larp.exe`, saves, cache, `mods.conf`, `durables.txt`, `title-patches.txt`, other mods, and `benchmark-results\`)
-   - Optionally saves your GTA 6 `Game` folder into `<LARP>\game-dir.txt` so double-clicking `Run-Benchmark.cmd` inside your LARP folder becomes 1-click.
+   - Optionally saves your title's `Game` folder into `<LARP>\game-dir.txt` so double-clicking `Run-Benchmark.cmd` inside your LARP folder becomes 1-click.
    - CLI / unattended install example:
      ```powershell
-     .\install.ps1 -LarpPath "C:\path\to\larp" -GamePath "C:\path\to\GTA 6\Game" -Preset Full -Yes
+     .\install.ps1 -LarpPath "C:\path\to\larp" -GamePath "C:\path\to\Game" -Preset Full -Yes
      ```
    - Clean uninstall example:
      ```powershell
@@ -56,7 +56,7 @@ Extract the zip and double-click **`Run-Benchmark.cmd`** (or run `.\run-benchmar
    └── mods\
        ├── xstore-durables.dll        <-- copy from zip (opt-in)
        ├── title-patch.dll            <-- optional: byte patches for the mapped title image
-       ├── freecam-benchmark.dll      <-- optional extra: inert unless GTA6_BENCH_ENABLE=1
+       ├── freecam-benchmark.dll      <-- optional extra: inert unless launched via run-benchmark.ps1
        └── mods.conf                  <-- optional shared config: [durables] + [patches]
    ```
    *(You can also put `mods\` inside `bin\mods\` or put `mods.conf` / legacy `durables.txt` / `title-patches.txt` in the LARP root folder — both are checked automatically.)*
@@ -75,7 +75,7 @@ Extract the zip and double-click **`Run-Benchmark.cmd`** (or run `.\run-benchmar
    # pat:expected:new (unique match in .text)
    pat:48 83 ec 28 b0 01 c3:b0 01 c3
    ```
-4. **Launch LARP normally** (`series-x.cmd` / `series-s.cmd`), or run `Run-Benchmark.cmd` for the GTA 6 freecam benchmark. That's it!
+4. **Launch LARP normally** (`series-x.cmd` / `series-s.cmd`), or run `Run-Benchmark.cmd` for the loading freecam benchmark. That's it!
 
 ### TL;DR — How to check it's working
 - **Check the plugin logs** in `mods\` after launching LARP:
@@ -126,20 +126,20 @@ pat:48 83 ec 28 b0 01 c3:b0 01 c3   # pat:expected:new (unique match in .text)
 - Waits for the title module (`larp-image-<hash>.dll`) to be mapped, validates `SizeOfImage` and page readability (`VirtualQuery`), verifies `expected` bytes before writing `new` (`1..=len(expected)` bytes), flushes the instruction cache, and logs every action to `mods\title-patch.log`.
 - **Timing note**: `title-patch.dll` polls every 50 ms after launch for `larp-image-<hash>.dll` to appear, so it targets code paths reached after startup (menus, checks, gameplay) rather than early TLS/entry-point initialization.
 
-### 4. Optional Extra: GTA 6 Loading Freecam Benchmark (`mods/freecam-benchmark/` + `run-benchmark.ps1`)
-- **Strictly off by default**: `mods\freecam-benchmark.dll` stays 100% inert (zero hooks, zero static `dxgi.dll`/`d3d12.dll` imports, zero files written) unless `GTA6_BENCH_ENABLE=1` is set.
-- Cycles through GTA 6's **621** extracted post-slideshow 8-second save-load establishing freecams (16-shot full-Leonida tour by default, or all 621, a specific region, custom indices, or interactive `PageUp`/`PageDown`/`Home`/`End` preview; `F8`/`F9`/`F10` are never touched so LARP and FPS overlays stay conflict-free) while recording exact DX12 `Present`/`Present1` frametimes (`avg FPS`, `1% low`, `0.1% low`, `p99 ms`) to `shots.csv`, `frametimes.csv`, and `summary.json`.
+### 4. Optional Extra: Loading Freecam Benchmark (`mods/freecam-benchmark/` + `run-benchmark.ps1`)
+- **Strictly off by default**: `mods\freecam-benchmark.dll` stays 100% inert (zero hooks, zero static `dxgi.dll`/`d3d12.dll` imports, zero files written) during normal play unless launched via `Run-Benchmark.cmd` / `run-benchmark.ps1`.
+- Cycles through **621** post-slideshow 8-second save-load establishing freecam flyovers (16-shot full-map tour by default, or all 621, a specific region, custom indices, or interactive `PageUp`/`PageDown`/`Home`/`End` preview; `F8`/`F9`/`F10` are never touched so LARP and FPS overlays stay conflict-free) while recording exact DX12 `Present`/`Present1` frametimes (`avg FPS`, `1% low`, `0.1% low`, `p99 ms`) to `shots.csv`, `frametimes.csv`, and `summary.json`.
 - **Hands-free auto-load into 3D world** (enabled by default; pass `-NoAutoLoad` to disable): `xinput1_4.dll` automatically pulses `A` (`0x1000`) past the title/IIS menu once LARP's pipelines are ready and stops immediately when 3D gameplay starts (via `draws >= 200` and in-world player detection). Pass `-UpdateLoader` once if your target LARP folder still has an older `xinput1_4.dll`.
-- **Quick Start** (just pass your GTA 6 game path and LARP folder — zero leftover files in your LARP folder):
+- **Quick Start** (just pass your title folder and LARP folder — zero leftover files in your LARP folder):
   ```powershell
-  # Default 16-shot full-Leonida benchmark tour (~2.5 min), hands-free auto-load into 3D world
-  .\run-benchmark.ps1 -GamePath "C:\path\to\GTA 6\Game" -LarpPath "C:\path\to\larp"
+  # Default 16-shot full-map benchmark tour (~2.5 min), hands-free auto-load into 3D world
+  .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp"
 
   # Region sweep at locked noon lighting with a custom label
-  .\run-benchmark.ps1 -GamePath "C:\path\to\GTA 6\Game" -LarpPath "C:\path\to\larp" -Region "Vice City" -Hour 12 -Label "vc-noon"
+  .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp" -Region "<region>" -Hour 12 -Label "noon-sweep"
 
   # Interactive live swap across all 621 shots (PageDown=prev, PageUp=next, Home=+10, End=restore; F8/F9/F10 untouched)
-  .\run-benchmark.ps1 -GamePath "C:\path\to\GTA 6\Game" -LarpPath "C:\path\to\larp" -Mode interactive
+  .\run-benchmark.ps1 -GamePath "C:\path\to\Game" -LarpPath "C:\path\to\larp" -Mode interactive
 
   # List all 11 regions & curated 16-shot tour, or compare two saved runs side-by-side
   .\run-benchmark.ps1 -ListShots

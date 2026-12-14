@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    Quick Installer & Uninstaller for LARP Mod Loader + GTA 6 Loading Freecam Benchmark.
+    Quick Installer & Uninstaller for LARP Mod Loader + Loading Freecam Benchmark.
 
 .DESCRIPTION
     Installs (or cleanly uninstalls) larp-mod-loader, the opt-in XStore durables plugin,
-    the opt-in title-image byte patcher, and/or the opt-in GTA 6 loading freecam benchmark
+    the opt-in title-image byte patcher, and/or the opt-in loading freecam benchmark
     into a target LARP folder without modifying larp.exe, Windows system files, saves,
     or existing user configs.
 
@@ -14,11 +14,11 @@
 .EXAMPLE
     .\install.ps1
 .EXAMPLE
-    .\install.ps1 -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -GamePath "C:\Files\Games\GTA 6\Game" -Preset Full -Yes
+    .\install.ps1 -LarpPath "C:\path\to\larp" -GamePath "C:\path\to\Game" -Preset Full -Yes
 .EXAMPLE
-    .\install.ps1 -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Preset Benchmark -Yes -RunBenchmark
+    .\install.ps1 -LarpPath "C:\path\to\larp" -Preset Benchmark -Yes -RunBenchmark
 .EXAMPLE
-    .\install.ps1 -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Uninstall -Yes
+    .\install.ps1 -LarpPath "C:\path\to\larp" -Uninstall -Yes
 #>
 param(
     [string]$LarpPath,
@@ -224,8 +224,7 @@ function Resolve-GameDirOptional([string]$inputPath, [string]$larpRoot) {
         $(if ($parent1) { Join-Path $parent1 'Game' }),
         $(if ($parent2) { Join-Path $parent2 'Game' }),
         $(if ($parent3) { Join-Path $parent3 'Game' }),
-        (Join-Path $PackageRoot '..\..\Game'),
-        'C:\Files\Games\GTA 6\Game'
+        (Join-Path $PackageRoot '..\..\Game')
     ) | Where-Object { $_ } | Select-Object -Unique
     foreach ($p in $probes) {
         if (Test-Path -LiteralPath (Join-Path $p 'game_scarlett_master.exe')) {
@@ -239,7 +238,7 @@ function Resolve-GameDirOptional([string]$inputPath, [string]$larpRoot) {
     }
 
     Write-Host ''
-    Write-Host 'Optional: Save GTA 6 Game folder to game-dir.txt (enables 1-click Run-Benchmark.cmd)' -ForegroundColor Cyan
+    Write-Host 'Optional: Save title Game folder to game-dir.txt (enables 1-click Run-Benchmark.cmd)' -ForegroundColor Cyan
     if ($detected) {
         Write-Host "  Detected: $detected" -ForegroundColor Gray
         $ans = (Read-Host "Press Enter to save detected folder, 'B' to browse, 'S' to skip, or paste another path").Trim()
@@ -248,16 +247,16 @@ function Resolve-GameDirOptional([string]$inputPath, [string]$larpRoot) {
         } elseif ($ans -ieq 'S') {
             return [PSCustomObject]@{ Dir = $null; WriteFile = $false; Existing = $null }
         } elseif ($ans -ieq 'B') {
-            $picked = Select-FolderDialog 'Select your GTA 6 Game folder (containing game_scarlett_master.exe)'
+            $picked = Select-FolderDialog 'Select your title Game folder'
             if (-not $picked) { return [PSCustomObject]@{ Dir = $null; WriteFile = $false; Existing = $null } }
             $ans = $picked
         }
     } else {
-        $ans = (Read-Host "Paste GTA 6 Game folder path, type 'B' to browse, or press Enter to skip").Trim()
+        $ans = (Read-Host "Paste title Game folder path, type 'B' to browse, or press Enter to skip").Trim()
         if (-not $ans) {
             return [PSCustomObject]@{ Dir = $null; WriteFile = $false; Existing = $null }
         } elseif ($ans -ieq 'B') {
-            $picked = Select-FolderDialog 'Select your GTA 6 Game folder (containing game_scarlett_master.exe)'
+            $picked = Select-FolderDialog 'Select your title Game folder'
             if (-not $picked) { return [PSCustomObject]@{ Dir = $null; WriteFile = $false; Existing = $null } }
             $ans = $picked
         }
@@ -313,7 +312,7 @@ function Copy-FileSafe([string]$src, [string]$dst, [switch]$InPlaceBytes) {
 # ---------------------------------------------------------------------------
 Write-Host ''
 Write-Host ('=' * 78) -ForegroundColor Cyan
-Write-Host "  LARP Mod Loader & GTA 6 Loading Freecam Benchmark - Quick Installer v$Version" -ForegroundColor White
+Write-Host "  LARP Mod Loader & Freecam Benchmark - Quick Installer v$Version" -ForegroundColor White
 Write-Host ('=' * 78) -ForegroundColor Cyan
 
 # Ensure all binaries exist if launched from source repo (handles partial/stale dist\)
@@ -350,8 +349,8 @@ $action = if ($Uninstall) { 'Uninstall' } elseif ($Preset) { $Preset } elseif ($
 if (-not $action) {
     Write-Host ''
     Write-Host 'Select an option:' -ForegroundColor Yellow
-    Write-Host '  [1] Full Quick Install (Recommended) - Mod Loader + Durables + Title Patcher + GTA 6 Benchmark' -ForegroundColor White
-    Write-Host '  [2] Benchmark Only                   - Mod Loader + GTA 6 Freecam Benchmark' -ForegroundColor White
+    Write-Host '  [1] Full Quick Install (Recommended) - Mod Loader + Durables + Title Patcher + Freecam Benchmark' -ForegroundColor White
+    Write-Host '  [2] Benchmark Only                   - Mod Loader + Freecam Benchmark' -ForegroundColor White
     Write-Host '  [3] Mod Loader + Core Plugins        - Mod Loader + XStore Durables + Title Patcher (no benchmark)' -ForegroundColor White
     Write-Host '  [4] Uninstall                        - Cleanly remove installed larp-mod-loader files' -ForegroundColor DarkYellow
     Write-Host '  [Q] Quit' -ForegroundColor Gray
@@ -540,7 +539,7 @@ if ($installXstore) {
     }
 }
 
-# 3. Install GTA 6 Loading Freecam Benchmark (opt-in; 100% inert during normal play)
+# 3. Install Loading Freecam Benchmark (opt-in; 100% inert during normal play)
 if ($installBench) {
     $benchPairs = @(
         @{ Src = $srcBenchDll; Rel = 'mods\freecam-benchmark.dll' },
@@ -617,7 +616,7 @@ Write-Host ''
 if ($installBench -and -not $DryRun) {
     $shouldLaunch = $RunBenchmark.IsPresent
     if (-not $shouldLaunch -and -not $Yes) {
-        $go = (Read-Host 'Launch the GTA 6 Loading Freecam Benchmark now? [y/N]').Trim()
+        $go = (Read-Host 'Launch the Loading Freecam Benchmark now? [y/N]').Trim()
         if ($go -match '^[Yy]') { $shouldLaunch = $true }
     }
     if ($shouldLaunch) {
