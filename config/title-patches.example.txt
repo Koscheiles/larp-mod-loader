@@ -1,6 +1,6 @@
-# title-patch.dll — byte patches for the title image (the game), same format as
-# LARP's LARP_TITLE_PATCH. One entry per line, hex with 0x optional, and '#'
-# or ';' starts a comment. Nothing here is applied unless you add it:
+# title-patch.dll — byte patches for the mapped title image (`larp-image-<hash>.dll`).
+# One entry per line, hex with 0x optional on RVA, and '#' or ';' starts a comment.
+# Nothing here is applied unless you add it (you can also use `[patches]` in mods.conf):
 #
 #   rva:expected:new   write `new` at title+<rva> after checking `expected`
 #   pat:expected:new   write `new` where `expected` occurs (exactly once) in

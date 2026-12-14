@@ -5,7 +5,8 @@
 // the runtime operates offline with no Microsoft Store connection.
 //
 // This plugin does NOT hardcode any Store IDs and does nothing unless the user
-// explicitly configures Store IDs in durables.txt (or LARP_DURABLES).
+// explicitly configures Store IDs in mods.conf ([durables]), legacy durables.txt,
+// or LARP_DURABLES.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -17,6 +18,14 @@
 
 static wchar_t g_log_path[MAX_PATH] = { 0 };
 
+static int build_path_in_dir(wchar_t* out, size_t out_cap, const wchar_t* dir, size_t dir_len, const wchar_t* filename) {
+    size_t fn_len = wcslen(filename) + 1; /* include NUL terminator */
+    if (dir_len + fn_len > out_cap) return 0;
+    memcpy(out, dir, dir_len * sizeof(wchar_t));
+    memcpy(out + dir_len, filename, fn_len * sizeof(wchar_t));
+    return 1;
+}
+
 static void init_log_path(HMODULE self_mod) {
     wchar_t mod_path[MAX_PATH];
     DWORD len = GetModuleFileNameW(self_mod, mod_path, MAX_PATH);
@@ -24,9 +33,7 @@ static void init_log_path(HMODULE self_mod) {
     wchar_t* slash = wcsrchr(mod_path, L'\\');
     if (!slash) return;
     size_t dir_len = (size_t)(slash - mod_path + 1);
-    if (dir_len + 24 >= MAX_PATH) return;
-    memcpy(g_log_path, mod_path, dir_len * sizeof(wchar_t));
-    memcpy(g_log_path + dir_len, L"xstore-durables.log", 20 * sizeof(wchar_t));
+    if (!build_path_in_dir(g_log_path, MAX_PATH, mod_path, dir_len, L"xstore-durables.log")) return;
     // Truncate on each launch
     HANDLE f = CreateFileW(g_log_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -114,62 +121,120 @@ static void add_durable_id(const char* s, size_t len) {
     g_durable_count++;
 }
 
-static void load_durables_from_file(const wchar_t* path) {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
-    char buf[4096];
-    DWORD rd = 0;
-    if (ReadFile(f, buf, sizeof(buf) - 1, &rd, NULL) && rd > 0) {
-        buf[rd] = '\0';
-        const char* p = buf;
-        // Strip UTF-8 BOM if saved by Notepad/editors
-        if (rd >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) {
-            p += 3;
-        }
-        while (*p) {
-            const char* line = p;
-            while (*p && *p != '\n' && *p != '\r') ++p;
-            const char* end = p;
-            while (*p == '\n' || *p == '\r') ++p;
-            for (const char* c = line; c < end; ++c) {
-                if (*c == '#' || *c == ';') { end = c; break; }
-            }
-            // Split on commas or whitespace so both one-per-line and comma-separated work
-            const char* cur = line;
-            while (cur < end) {
-                while (cur < end && (*cur == ' ' || *cur == '\t' || *cur == ',')) ++cur;
-                const char* tok = cur;
-                while (cur < end && *cur != ' ' && *cur != '\t' && *cur != ',') ++cur;
-                if (cur > tok) add_durable_id(tok, (size_t)(cur - tok));
-            }
-        }
-    }
-    CloseHandle(f);
-}
+#define MAX_CONFIG_SZ (1024u * 1024u)
 
-
-/* Reads `mods.conf`'s `[durables]` section; returns 1 if the file was read. */
-static int load_mods_conf_file(const wchar_t* path) {
+/* Reads an entire file into a HeapAlloc buffer (up to MAX_CONFIG_SZ).
+ * Returns 1 on read (buf non-NULL if size > 0), 0 if missing, -1 on error/oversize. */
+static int read_entire_file(const wchar_t* path, char** out_buf, size_t* out_len) {
+    *out_buf = NULL;
+    *out_len = 0;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
-    char buf[8192];
-    DWORD rd = 0;
-    if (!(ReadFile(f, buf, sizeof(buf) - 1, &rd, NULL) && rd > 0)) { CloseHandle(f); return 1; }
-    buf[rd] = '\0';
+
+    LARGE_INTEGER fsz;
+    if (!GetFileSizeEx(f, &fsz) || fsz.QuadPart < 0) {
+        CloseHandle(f);
+        log_line("[xstore-durables] config file size query failed; skipping");
+        return -1;
+    }
+    if (fsz.QuadPart == 0) {
+        CloseHandle(f);
+        return 1;
+    }
+    if ((uint64_t)fsz.QuadPart > (uint64_t)MAX_CONFIG_SZ) {
+        CloseHandle(f);
+        log_line("[xstore-durables] config file exceeds %u bytes; refusing truncated read", MAX_CONFIG_SZ);
+        return -1;
+    }
+
+    size_t sz = (size_t)fsz.QuadPart;
+    char* buf = (char*)HeapAlloc(GetProcessHeap(), 0, sz + 1);
+    if (!buf) {
+        CloseHandle(f);
+        return -1;
+    }
+
+    size_t total = 0;
+    while (total < sz) {
+        DWORD chunk = (DWORD)((sz - total > 65536) ? 65536 : (sz - total));
+        DWORD rd = 0;
+        if (!ReadFile(f, buf + total, chunk, &rd, NULL)) {
+            HeapFree(GetProcessHeap(), 0, buf);
+            CloseHandle(f);
+            return -1;
+        }
+        if (rd == 0) break;
+        total += rd;
+    }
+    char extra = 0;
+    DWORD extra_rd = 0;
+    if (ReadFile(f, &extra, 1, &extra_rd, NULL) && extra_rd > 0) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        CloseHandle(f);
+        log_line("[xstore-durables] config file grew during read; refusing truncated parse");
+        return -1;
+    }
+    CloseHandle(f);
+    buf[total] = '\0';
+    *out_buf = buf;
+    *out_len = total;
+    return 1;
+}
+
+static void load_durables_from_file(const wchar_t* path) {
+    char* buf = NULL;
+    size_t rd = 0;
+    if (read_entire_file(path, &buf, &rd) != 1 || !buf) return;
+
     const char* p = buf;
+    const char* all_end = buf + rd;
+    // Strip UTF-8 BOM if saved by Notepad/editors
+    if (rd >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) {
+        p += 3;
+    }
+    while (p < all_end) {
+        const char* line = p;
+        while (p < all_end && *p != '\n' && *p != '\r' && *p != '\0') ++p;
+        const char* end = p;
+        while (p < all_end && (*p == '\n' || *p == '\r' || *p == '\0')) ++p;
+        for (const char* c = line; c < end; ++c) {
+            if (*c == '#' || *c == ';') { end = c; break; }
+        }
+        // Split on commas or whitespace so both one-per-line and comma-separated work
+        const char* cur = line;
+        while (cur < end) {
+            while (cur < end && (*cur == ' ' || *cur == '\t' || *cur == ',')) ++cur;
+            const char* tok = cur;
+            while (cur < end && *cur != ' ' && *cur != '\t' && *cur != ',') ++cur;
+            if (cur > tok) add_durable_id(tok, (size_t)(cur - tok));
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
+}
+
+/* Reads `mods.conf`'s `[durables]` section; returns 1 if the file exists and was opened. */
+static int load_mods_conf_file(const wchar_t* path) {
+    char* buf = NULL;
+    size_t rd = 0;
+    int r = read_entire_file(path, &buf, &rd);
+    if (r == 0) return 0;
+    if (r < 0 || !buf) return 1;
+
+    const char* p = buf;
+    const char* all_end = buf + rd;
     if (rd >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) p += 3;
     int in_durables = 0;
-    while (*p) {
+    while (p < all_end) {
         const char* line = p;
-        while (*p && *p != '\n' && *p != '\r') ++p;
+        while (p < all_end && *p != '\n' && *p != '\r' && *p != '\0') ++p;
         const char* end = p;
-        while (*p == '\n' || *p == '\r') ++p;
+        while (p < all_end && (*p == '\n' || *p == '\r' || *p == '\0')) ++p;
         for (const char* c = line; c < end; ++c) { if (*c == '#' || *c == ';') { end = c; break; } }
         while (line < end && (line[0] == ' ' || line[0] == '\t')) ++line;
-        while (end > line && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == ',')) --end;
+        while (end > line && (end[-1] == ' ' || end[-1] == '\t')) --end;
         if (line == end) continue;
         if (line[0] == '[') {
-            in_durables = ((size_t)(end - line) >= 10 && memcmp(line, "[durables]", 10) == 0) ? 1 : 0;
+            in_durables = ((size_t)(end - line) == 10 && _strnicmp(line, "[durables]", 10) == 0) ? 1 : 0;
             continue;
         }
         if (!in_durables) continue;
@@ -181,15 +246,18 @@ static int load_mods_conf_file(const wchar_t* path) {
             if (cur > tok) add_durable_id(tok, (size_t)(cur - tok));
         }
     }
-    CloseHandle(f);
+    HeapFree(GetProcessHeap(), 0, buf);
     return 1;
 }
 
 static void load_durables_config(HMODULE self_mod) {
-    // Strictly opt-in: no hardcoded values.
-    //   1. <mod_dir>/mods.conf        shared sections (preferred)
-    //   2. <mod_dir>/../mods.conf    LARP root
-    //   3. <mod_dir>/durables.txt   legacy file (only when mods.conf is absent)
+    // Strictly opt-in: no hardcoded Store IDs.
+    // Checks:
+    //   1. <mod_dir>\mods.conf          ([durables] section, preferred shared config)
+    //   2. <mod_dir>\..\mods.conf       (LARP root)
+    //   3. <mod_dir>\durables.txt       (legacy file, only when mods.conf is absent)
+    //   4. <mod_dir>\..\durables.txt
+    //   5. LARP_DURABLES environment variable (comma-separated Store IDs or "*")
     wchar_t mod_path[MAX_PATH];
     DWORD len = GetModuleFileNameW(self_mod, mod_path, MAX_PATH);
     int shared = 0;
@@ -199,52 +267,53 @@ static void load_durables_config(HMODULE self_mod) {
             wchar_t cfg[MAX_PATH];
             size_t dir_len = (size_t)(slash - mod_path + 1);
 
-            if (dir_len + 10 < MAX_PATH) {
-                memcpy(cfg, mod_path, dir_len * sizeof(wchar_t));
-                memcpy(cfg + dir_len, L"mods.conf", 10 * sizeof(wchar_t));
+            wchar_t parent[MAX_PATH];
+            size_t p_len = 0;
+            int has_parent = 0;
+            memcpy(parent, mod_path, dir_len * sizeof(wchar_t));
+            parent[dir_len - 1] = L'\0';
+            wchar_t* ps = wcsrchr(parent, L'\\');
+            if (ps) {
+                p_len = (size_t)(ps - parent + 1);
+                has_parent = 1;
+            }
+
+            if (build_path_in_dir(cfg, MAX_PATH, mod_path, dir_len, L"mods.conf")) {
+                shared = load_mods_conf_file(cfg);
+            }
+            if (!shared && has_parent && build_path_in_dir(cfg, MAX_PATH, parent, p_len, L"mods.conf")) {
                 shared = load_mods_conf_file(cfg);
             }
             if (!shared) {
-                wchar_t parent[MAX_PATH];
-                memcpy(parent, mod_path, dir_len * sizeof(wchar_t));
-                parent[dir_len - 1] = L'\0';
-                wchar_t* ps = wcsrchr(parent, L'\\');
-                if (ps) {
-                    size_t p_len = (size_t)(ps - parent + 1);
-                    memcpy(cfg, parent, p_len * sizeof(wchar_t));
-                    memcpy(cfg + p_len, L"mods.conf", 10 * sizeof(wchar_t));
-                    shared = load_mods_conf_file(cfg);
-                }
-            }
-            if (!shared) {
-                if (dir_len + 13 < MAX_PATH) {
-                    memcpy(cfg, mod_path, dir_len * sizeof(wchar_t));
-                    memcpy(cfg + dir_len, L"durables.txt", 13 * sizeof(wchar_t));
+                if (build_path_in_dir(cfg, MAX_PATH, mod_path, dir_len, L"durables.txt")) {
                     load_durables_from_file(cfg);
                 }
-                wchar_t parent[MAX_PATH];
-                memcpy(parent, mod_path, dir_len * sizeof(wchar_t));
-                parent[dir_len - 1] = L'\0';
-                wchar_t* ps = wcsrchr(parent, L'\\');
-                if (ps) {
-                    size_t p_len = (size_t)(ps - parent + 1);
-                    memcpy(cfg, parent, p_len * sizeof(wchar_t));
-                    memcpy(cfg + p_len, L"durables.txt", 13 * sizeof(wchar_t));
+                if (has_parent && build_path_in_dir(cfg, MAX_PATH, parent, p_len, L"durables.txt")) {
                     load_durables_from_file(cfg);
                 }
             }
         }
     }
 
-    char env_buf[1024];
-    DWORD elen = GetEnvironmentVariableA("LARP_DURABLES", env_buf, sizeof(env_buf));
-    if (elen > 0 && elen < sizeof(env_buf)) {
-        const char* p = env_buf;
-        while (*p) {
-            const char* tok = p;
-            while (*p && *p != ',') ++p;
-            add_durable_id(tok, (size_t)(p - tok));
-            if (*p == ',') ++p;
+    DWORD req = GetEnvironmentVariableA("LARP_DURABLES", NULL, 0);
+    if (req > 1) {
+        if (req > MAX_CONFIG_SZ) {
+            log_line("[xstore-durables] LARP_DURABLES exceeds %u bytes; ignored", MAX_CONFIG_SZ);
+        } else {
+            char* env_buf = (char*)HeapAlloc(GetProcessHeap(), 0, req);
+            if (env_buf) {
+                DWORD elen = GetEnvironmentVariableA("LARP_DURABLES", env_buf, req);
+                if (elen > 0 && elen < req) {
+                    const char* p = env_buf;
+                    while (*p) {
+                        const char* tok = p;
+                        while (*p && *p != ',' && *p != ';') ++p;
+                        add_durable_id(tok, (size_t)(p - tok));
+                        if (*p == ',' || *p == ';') ++p;
+                    }
+                }
+                HeapFree(GetProcessHeap(), 0, env_buf);
+            }
         }
     }
 }
@@ -326,7 +395,7 @@ static void install_xstore_hook(HMODULE self_mod) {
     load_durables_config(self_mod);
     if (!g_allow_all_durables && g_durable_count == 0) {
         // Strictly opt-in: leave LARP's vtable untouched if nothing is configured.
-        log_line("[xstore-durables] no durables configured (durables.txt / LARP_DURABLES empty); staying inert");
+        log_line("[xstore-durables] no durables configured (mods.conf / durables.txt / LARP_DURABLES empty); staying inert");
         return;
     }
     log_line("[xstore-durables] loaded %d durable ID(s)%s", g_durable_count, g_allow_all_durables ? " (+ wildcard *)" : "");
