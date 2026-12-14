@@ -27,7 +27,8 @@ A lightweight, version-agnostic **mod loader** and **opt-in `XStore` offline com
    │   └── xinput1_4.dll              <-- copy from zip
    └── mods\
        ├── xstore-durables.dll        <-- copy from zip
-       └── durables.txt               <-- rename durables.example.txt to durables.txt
+       ├── title-patch.dll            <-- optional: byte patches for the title image
+       └── mods.conf                  <-- one shared config: [durables] + [patches]
    ```
    *(You can also put `mods\` inside `bin\mods\` or put `durables.txt` in the LARP root folder — both are checked automatically.)*
 3. **Configure `durables.txt`**: open `mods\durables.txt` in Notepad and add any 12-character Xbox Store IDs you want LARP's offline `XStore` stub to report as present, one per line (lines starting with `#` or `;` are comments; `*` enables all):
@@ -71,7 +72,34 @@ This repository documents and implements three clean ways to handle offline `XSt
 - For configured Store IDs, it lazily resolves the title's own package identifier via **slot 28/29** (`game_license_async` / `game_license_result`) + **slot 65** (`package_identifier`), then delegates to **slot 20** (`license_for_package_async`), which uses LARP's own `&VALID` handle and `xasync` completion machinery.
 - Because it relies solely on LARP's public COM vtable ABI, there are no fragile instruction signatures or Rust ABI assumptions.
 
-### 3. Source-Level Compatibility Option (for custom LARP builds)
+### Shared config: `mods.conf`
+Both plugins read one optional file, `mods.conf` (beside the DLLs or in the
+LARP root), so there is one file to edit instead of two:
+
+```ini
+[durables]
+9XXXXXXXXXXX          # Store IDs the offline XStore reports as present ("*" = all)
+
+[patches]
+0x123456:41 42 43 44:c3   # rva:expected:new  (or pat:expected:new)
+```
+
+`[durables]` is read by `xstore-durables.dll`; `[patches]` by `title-patch.dll`.
+The legacy `durables.txt` and `title-patches.txt` are still honored when
+`mods.conf` is absent, so existing setups keep working.
+
+### 3. Generic Title-Image Patcher (`mods/title-patch/`)
+- A small plugin that applies `rva:expected:new` / `pat:expected:new` byte patches
+  to the **title image** (the game, mapped as `larp-image-<hash>.dll`), the same
+  format as LARP's own `LARP_TITLE_PATCH`.
+- It waits for the title to be mapped, verifies each patch's `expected` bytes,
+  and writes `new` over them. No RVAs or product IDs are compiled in — everything
+  comes from `title-patches.txt` next to the DLL (or in the LARP root, or
+  `LARP_TITLE_PATCHES`). With no config it does nothing.
+- Use it when a fix belongs in the game image and you don't want to edit LARP's
+  config or rebuild it.
+
+### 4. Source-Level Compatibility Option (for custom LARP builds)
 If you compile LARP from source yourself, you can apply the same logic directly in `crates/larp-hle/src/modules/xstore.rs` inside `license_for_durables_async` by checking your configured Store IDs and passing `owned` to `license_for(owned, block)` instead of hardcoding `false`.
 
 ---

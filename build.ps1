@@ -52,9 +52,19 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $link /nologo /DLL "/OUT:$modDll" $modObj kernel32.lib libcmt.lib libvcruntime.lib libucrt.lib
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# 3. Build optional title-image patcher (mods\title-patch.dll)
+$tpObj = Join-Path $modsOut 'title_patch.obj'
+$tpDll = Join-Path $modsOut 'title-patch.dll'
+& $cc /nologo /O2 /MT /W4 /WX- /c (Join-Path $root 'mods\title-patch\title_patch.c') "/Fo$tpObj"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $link /nologo /DLL "/OUT:$tpDll" $tpObj kernel32.lib libcmt.lib libvcruntime.lib libucrt.lib
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # Copy example config and clean build intermediates
 Copy-Item -Force (Join-Path $root 'config\durables.example.txt') (Join-Path $modsOut 'durables.example.txt')
-Remove-Item -Force -ErrorAction SilentlyContinue $loaderObj, $modObj, (Join-Path $OutDir 'xinput1_4.exp'), (Join-Path $OutDir 'xinput1_4.lib'), (Join-Path $modsOut 'xstore-durables.exp'), (Join-Path $modsOut 'xstore-durables.lib')
+Copy-Item -Force (Join-Path $root 'config\title-patches.example.txt') (Join-Path $modsOut 'title-patches.example.txt')
+Copy-Item -Force (Join-Path $root 'config\mods.example.conf') (Join-Path $modsOut 'mods.example.conf')
+Remove-Item -Force -ErrorAction SilentlyContinue $loaderObj, $modObj, $tpObj, (Join-Path $OutDir 'xinput1_4.exp'), (Join-Path $OutDir 'xinput1_4.lib'), (Join-Path $modsOut 'xstore-durables.exp'), (Join-Path $modsOut 'xstore-durables.lib')
 
 Write-Host "Built:"
 Write-Host "  $loaderDll ($((Get-Item $loaderDll).Length) bytes)"
