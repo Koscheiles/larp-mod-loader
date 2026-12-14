@@ -60,26 +60,32 @@ Extract the zip and double-click **`Run-Benchmark.cmd`** (or run `.\run-benchmar
        └── mods.conf                  <-- optional shared config: [durables] + [patches]
    ```
    *(You can also put `mods\` inside `bin\mods\` or put `mods.conf` / legacy `durables.txt` / `title-patches.txt` in the LARP root folder — both are checked automatically.)*
-3. **Configure `mods.conf`** (optional): copy `mods\mods.example.conf` to `mods\mods.conf` and edit it in Notepad (lines starting with `#` or `;` are comments; `*` in `[durables]` enables all; legacy `durables.txt` and `title-patches.txt` still work when `mods.conf` is absent):
+3. **Configure `mods.conf`** (optional — no Store IDs or patches are bundled; add your own):
+   - **Important:** copy or rename `mods\mods.example.conf` to **`mods\mods.conf`** (editing `.example.` files directly will leave the plugins inert).
+   - Once `mods.conf` exists, both `xstore-durables.dll` and `title-patch.dll` read `mods.conf` exclusively (ignoring legacy `durables.txt` / `title-patches.txt`). Put both `[durables]` and `[patches]` in the same file, or omit `mods.conf` if you prefer separate `durables.txt` and `title-patches.txt` files.
+   - Hex bytes in `[patches]` accept either spaced (`41 42 43 44`) or compact (`41424344`) formatting; lines starting with `#` or `;` are comments; `*` in `[durables]` enables all:
    ```ini
    [durables]
+   # One 12-character Xbox Store ID per line (or comma-separated), or * for all
    9XXXXXXXXXXX
 
    [patches]
-   # 0x123456:41 42 43 44:c3
-   # pat:48 83 ec 28 b0 01 c3:b0 01 c3
+   # rva:expected:new (compact or space-separated hex)
+   0x123456:41424344:c3
+   # pat:expected:new (unique match in .text)
+   pat:48 83 ec 28 b0 01 c3:b0 01 c3
    ```
 4. **Launch LARP normally** (`series-x.cmd` / `series-s.cmd`), or run `Run-Benchmark.cmd` for the GTA 6 freecam benchmark. That's it!
 
 ### TL;DR — How to check it's working
-While the game is running, open PowerShell and run:
-```powershell
-(Get-Process larp).Modules | Where-Object { $_.ModuleName -match 'xinput1_4|xstore-durables|title-patch' } | Select-Object ModuleName, FileName
-```
-- Seeing `xinput1_4.dll` (from your LARP `bin\` folder) + `xstore-durables.dll` / `title-patch.dll` (from `mods\`) confirms the loader and plugins are active.
-- Check `mods\xstore-durables.log` and `mods\title-patch.log` for loaded entries and live results.
+- **Check the plugin logs** in `mods\` after launching LARP:
+  - `mods\xstore-durables.log` — should list your configured IDs (`loaded N durable ID(s)`), `hooked xstore::VTABLE[71]`, and live `query store_id=... -> MATCH -> ... -> VALID (hr=0x00000000)` lines.
+  - `mods\title-patch.log` — should show `loaded N patch(es)`, `title image at ...`, `#0 applied at ...`, and `N of N patch(es) applied`. (If it says `staying inert`, make sure your file is named `mods.conf` or `title-patches.txt` — not `.example.`!)
+- **Or check loaded modules** while LARP is running in PowerShell:
+  ```powershell
+  (Get-Process larp).Modules | Where-Object { $_.ModuleName -match 'xinput1_4|xstore-durables|title-patch' } | Select-Object ModuleName, FileName
+  ```
 - You can also verify via LARP's debug log (`RUST_LOG=larp_hle::modules::xstore=debug`): Store IDs **not** configured log `store: durable not owned`, while configured Store IDs are intercepted and redirected to `license_for_package_async`.
-- Finally, any configured offline durable entitlements will appear as present in-game.
 
 ### Updating LARP later
 Just drop the same `xinput1_4.dll` into the new LARP version's `bin\` folder and copy/link your `mods\` folder — no new patcher needed.
@@ -127,13 +133,13 @@ pat:48 83 ec 28 b0 01 c3:b0 01 c3   # pat:expected:new (unique match in .text)
 - **Quick Start** (just pass your GTA 6 game path and LARP folder — zero leftover files in your LARP folder):
   ```powershell
   # Default 16-shot full-Leonida benchmark tour (~2.5 min), hands-free auto-load into 3D world
-  .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511"
+  .\run-benchmark.ps1 -GamePath "C:\path\to\GTA 6\Game" -LarpPath "C:\path\to\larp"
 
   # Region sweep at locked noon lighting with a custom label
-  .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Region "Vice City" -Hour 12 -Label "v1.3.1-vc"
+  .\run-benchmark.ps1 -GamePath "C:\path\to\GTA 6\Game" -LarpPath "C:\path\to\larp" -Region "Vice City" -Hour 12 -Label "vc-noon"
 
   # Interactive live swap across all 621 shots (PageDown=prev, PageUp=next, Home=+10, End=restore; F8/F9/F10 untouched)
-  .\run-benchmark.ps1 -GamePath "C:\Files\Games\GTA 6\Game" -LarpPath "C:\Files\Games\GTA 6\dev\larp\v1.3.1-main-23e08511" -Mode interactive
+  .\run-benchmark.ps1 -GamePath "C:\path\to\GTA 6\Game" -LarpPath "C:\path\to\larp" -Mode interactive
 
   # List all 11 regions & curated 16-shot tour, or compare two saved runs side-by-side
   .\run-benchmark.ps1 -ListShots
@@ -176,7 +182,13 @@ Outputs are written to `dist\`:
 ## Testing
 
 - `tests\test_loader.c` mocks LARP's `xstore::INTERFACES` + `VTABLE` layout in `.rdata`, loads `xinput1_4.dll`, verifies XInput forwarding to `System32\xinput1_4.dll`, verifies that the loader loads `mods\xstore-durables.dll`, and confirms inert mode, legacy `durables.txt`, and shared `mods.conf` (`[durables]`) behavior.
-- `tests\test_title_patch.c` loads a mock `larp-image-*.dll` and verifies `mods\title-patch.dll` across inert mode, shared `mods.conf` (`[patches]`), `rva:`/`pat:` patching, `LARP_TITLE_PATCHES` (`;` and `,` lists), expected-byte mismatch rejection, non-unique pattern refusal, 9-digit RVA rejection, and out-of-image RVA skipping.
+- `tests\test_title_patch.c` loads a mock `larp-image-*.dll` and verifies `mods\title-patch.dll` across 7 modes: inert mode, shared `mods.conf` (`[patches]`), `rva:`/`pat:` patching, `LARP_TITLE_PATCHES` (`;` and `,` lists), legacy `title-patches.txt` deduplication, >8 KB config files, 200-byte patches, expected-byte mismatch rejection, non-unique pattern refusal, >32-bit RVA rejection, out-of-image RVA skipping, and cross-page `VirtualProtect` preservation.
+
+---
+
+## Credits
+
+- Title-image byte patcher (`mods/title-patch/`) and shared `mods.conf` design contributed by [@florishafkenscheid](https://github.com/florishafkenscheid) in [#1](https://github.com/Koscheiles/larp-mod-loader/pull/1).
 
 ---
 
