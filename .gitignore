@@ -4,4 +4,8 @@ dist/
 *.lib
 *.pdb
 *.exe
+*.log
 durables.txt
+title-patches.txt
+mods.conf
+benchmark-results/
